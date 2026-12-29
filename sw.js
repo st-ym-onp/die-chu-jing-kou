@@ -1,6 +1,6 @@
 /* 叠出井口：把首页和启动脚本放进本机缓存，第二次点开不再重新下载。
    改过 index.html / index.js / fast_load.js 时要同时把 SHELL_CACHE 的编号加 1。 */
-const SHELL_CACHE = 'dsh-shell-3';
+const SHELL_CACHE = 'dsh-shell-4';
 
 self.addEventListener('install', function () {
 	self.skipWaiting();
