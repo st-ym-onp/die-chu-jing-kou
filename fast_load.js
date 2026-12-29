@@ -497,7 +497,7 @@
 			navigator.serviceWorker.register('./sw.js', { scope: './', updateViaCache: 'none' }).then(function () {
 				return navigator.serviceWorker.ready;
 			}).then(function () {
-				return caches.open('dsh-shell-2');
+				return caches.open('dsh-shell-3');
 			}).then(function (c) {
 				return c.addAll(['./', './index.html', './index.js', './fast_load.js']).catch(function () {});
 			}).catch(function (err) {
