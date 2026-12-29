@@ -53,9 +53,10 @@ html.dsh-force-landscape #status {
 	text-align: center;
 	color: #f3ebd8;
 	font-family: 'Microsoft YaHei', 'Noto Sans', Arial, sans-serif;
-	font-size: 16px;
-	line-height: 1.5;
-	text-shadow: 0 1px 2px #000;
+font-size: 16px;
+line-height: 1.5;
+text-shadow: 0 1px 2px #000;
+white-space: pre-line;
 }
 
 #canvas {
@@ -147,7 +148,7 @@ html.dsh-force-landscape #status {
 			<img id="status-splash" class="show-image--true fullsize--true use-filter--true" src="index.png" alt="">
 			<progress id="status-progress"></progress>
 			<div id="status-notice"></div>
-			<div id="dsh-load-info">正在加载…</div>
+			<div id="dsh-load-info">正在加载…（首次加载会下载资源，之后会从本机缓存启动）</div>
 		</div>
 
 		<script src="index.js"></script>

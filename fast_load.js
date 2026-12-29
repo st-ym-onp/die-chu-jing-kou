@@ -184,7 +184,7 @@
 
 	/* 分片并发下载：单条连接只有 ~50KB/s，256KB 一块并发拉快很多。每块轮换镜像，失败自动重试其他镜像。 */
 	const RANGE_CHUNK = 262144;
-	const RANGE_WORKERS = 10;
+	const RANGE_WORKERS = 20;
 	const RANGE_SIZES = { wasm: 10054758, pck: 6633781 };
 
 	/* 把下载到的 .gz 原样放进浏览器缓存（Cache Storage）：再打开时不必重新下载。
@@ -346,7 +346,8 @@
 				const pct = Math.floor(sum / totalWeight * 100);
 				const sec = Math.max(0.2, (now - totalStart) / 1000);
 				const mbps = (sum / 1048576) / sec;
-				info.textContent = (cacheHits > 0 ? '本机缓存 · ' : '') + '加速加载中 ' + pct + '% · ' + fmtMB(sum) + ' / ' + fmtMB(totalWeight) + ' · ' + mbps.toFixed(1) + ' MB/s';
+				info.textContent = (cacheHits > 0 ? '本机缓存 · ' : '') + '加速加载中 ' + pct + '% · ' + fmtMB(sum) + ' / ' + fmtMB(totalWeight) + ' · ' + mbps.toFixed(1) + ' MB/s' +
+					(cacheHits === 0 ? '\n首次加载要下载资源；加载完成后会留在本机，下次不用再下载。' : '');
 			}
 		}
 		paint(true);
@@ -486,4 +487,25 @@
 		}
 		return started;
 	};
+
+	/* 让 index.html / index.js / fast_load.js 也留在本机：下次点开由 sw.js 直接返回，
+	   不用再等 GitHub Pages 把这几百 KB 的启动文件送过来。资源缓存由上面的 caches 负责。 */
+	function installOfflineShell() {
+		if (!('serviceWorker' in navigator) || !window.caches) return;
+		if (location.protocol !== 'https:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') return;
+		const doIt = function () {
+			navigator.serviceWorker.register('./sw.js', { scope: './' }).then(function () {
+				return navigator.serviceWorker.ready;
+			}).then(function () {
+				return caches.open('dsh-shell-1');
+			}).then(function (c) {
+				return c.addAll(['./', './index.html', './index.js', './fast_load.js']).catch(function () {});
+			}).catch(function (err) {
+				console.warn('[dsh] shell cache unavailable:', err);
+			});
+		};
+		if (document.readyState === 'complete') doIt();
+		else window.addEventListener('load', doIt, { once: true });
+	}
+	installOfflineShell();
 })();
