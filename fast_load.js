@@ -185,12 +185,12 @@
 	/* 分片并发下载：单条连接只有 ~50KB/s，256KB 一块并发拉快很多。每块轮换镜像，失败自动重试其他镜像。 */
 	const RANGE_CHUNK = 262144;
 	const RANGE_WORKERS = 20;
-	const RANGE_SIZES = { wasm: 10054758, pck: 6633781 };
+	const RANGE_SIZES = { wasm: 10054758, pck: 6633780 };
 
 	/* 把下载到的 .gz 原样放进浏览器缓存（Cache Storage）：再打开时不必重新下载。
 	   __dsh_cache__ 只是缓存里的键名，不会真的向服务器请求这个路径。
 	   换资源版本时把 ASSET_CACHE 加个数字，旧缓存就不会再被读到。 */
-	const ASSET_CACHE = 'dsh-assets-1';
+	const ASSET_CACHE = 'dsh-assets-2';
 
 	function assetCacheUrl(key) {
 		return new URL('./__dsh_cache__/index.' + key + '.gz?' + RANGE_SIZES[key], location.href).href;
@@ -494,10 +494,10 @@
 		if (!('serviceWorker' in navigator) || !window.caches) return;
 		if (location.protocol !== 'https:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') return;
 		const doIt = function () {
-			navigator.serviceWorker.register('./sw.js', { scope: './' }).then(function () {
+			navigator.serviceWorker.register('./sw.js', { scope: './', updateViaCache: 'none' }).then(function () {
 				return navigator.serviceWorker.ready;
 			}).then(function () {
-				return caches.open('dsh-shell-1');
+				return caches.open('dsh-shell-2');
 			}).then(function (c) {
 				return c.addAll(['./', './index.html', './index.js', './fast_load.js']).catch(function () {});
 			}).catch(function (err) {
