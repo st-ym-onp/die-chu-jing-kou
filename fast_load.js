@@ -182,6 +182,59 @@
 		});
 	}
 
+	/* 分片并发下载：单条连接只有 ~50KB/s，256KB 一块并发拉快很多。每块轮换镜像，失败自动重试其他镜像。 */
+	const RANGE_CHUNK = 262144;
+	const RANGE_WORKERS = 10;
+	const RANGE_SIZES = { wasm: 10054758, pck: 6633781 };
+
+	function rangeBases() {
+		const raw = 'https://raw.githubusercontent.com/st-ym-onp/die-chu-jing-kou/main/';
+		return CDN_BASES.concat([
+			'https://ghfast.top/' + raw,
+			'https://gh-proxy.com/' + raw
+		], [new URL('./', location.href).href]);
+	}
+
+	function fetchRangeBytes(url, start, end, totalSize) {
+		return new Promise(function (resolve, reject) {
+			if (!ORIG_FETCH) { reject(new Error('fetch unavailable')); return; }
+			const ctrl = new AbortController();
+			let done = false;
+			let timer = null;
+			function arm(ms) {
+				clearTimeout(timer);
+				timer = setTimeout(function () { if (!done) { try { ctrl.abort(); } catch (e) {} } }, ms);
+			}
+			arm(15000);
+			ORIG_FETCH(url, {
+				signal: ctrl.signal,
+				headers: { Range: 'bytes=' + start + '-' + end }
+			}).then(function (res) {
+				if (res.status !== 206) throw new Error('HTTP ' + res.status);
+				const cr = (res.headers.get('content-range') || '').trim();
+				const mm = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(cr);
+				if (!mm || parseInt(mm[1], 10) !== start || parseInt(mm[2], 10) !== end ||
+					parseInt(mm[3], 10) !== totalSize) {
+					throw new Error('bad content-range ' + cr);
+				}
+				arm(25000);
+				return res.arrayBuffer();
+			}).then(function (ab) {
+				done = true;
+				clearTimeout(timer);
+				if (ab.byteLength !== end - start + 1) {
+					reject(new Error('short range ' + ab.byteLength));
+					return;
+				}
+				resolve(new Uint8Array(ab));
+			}, function (err) {
+				done = true;
+				clearTimeout(timer);
+				reject(err);
+			});
+		});
+	}
+
 	function gunzipBytes(u8) {
 		if (u8.length < 2 || u8[0] !== 0x1f || u8[1] !== 0x8b) return Promise.resolve(u8); // 服务器可能已自动解压
 		return new Response(new Blob([u8]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
@@ -261,6 +314,7 @@
 		paint(true);
 
 		async function runTask(task, idx) {
+			if (await tryRangeTask(task, idx)) return true;
 			let lastErr = null;
 			for (let si = 0; si < task.sources.length; si++) {
 				const src = task.sources[si];
@@ -295,6 +349,72 @@
 			paint(true);
 			console.warn('[dsh] all fast sources failed for ' + task.key, lastErr);
 			return false;
+		}
+
+		async function tryRangeTask(task, idx) {
+			const totalSize = RANGE_SIZES[task.key];
+			if (!totalSize) return false;
+			const srcList = rangeBases().map(function (b) { return b + 'index.' + task.key + '.gz'; });
+			const count = Math.ceil(totalSize / RANGE_CHUNK);
+			const chunks = new Array(count);
+			let doneBytes = 0;
+			let nextChunk = 0;
+			let abandoned = false;
+			let lastErr = null;
+
+			async function worker() {
+				while (true) {
+					if (abandoned) throw new Error('range abandoned');
+					const ci = nextChunk++;
+					if (ci >= count) return;
+					const start = ci * RANGE_CHUNK;
+					const end = Math.min(totalSize - 1, start + RANGE_CHUNK - 1);
+					let got = false;
+					for (let attempt = 0; attempt < srcList.length * 2 && !got && !abandoned; attempt++) {
+						const src = srcList[(ci + attempt) % srcList.length];
+						try {
+							const part = await fetchRangeBytes(src, start, end, totalSize);
+							chunks[ci] = part;
+							doneBytes += part.length;
+							loadedWeight[idx] = Math.max(loadedWeight[idx], doneBytes / totalSize * task.weight);
+							paint(false);
+							got = true;
+						} catch (err) {
+							lastErr = err;
+						}
+					}
+					if (!got) {
+						abandoned = true;
+						throw new Error('range chunk failed: ' + (lastErr && lastErr.message));
+					}
+				}
+			}
+
+			const workers = [];
+			for (let i = 0; i < RANGE_WORKERS && i < count; i++) workers.push(worker());
+			const settled = await Promise.allSettled(workers);
+			if (abandoned || settled.some(function (r) { return r.status !== 'fulfilled'; })) {
+				console.warn('[dsh] range loader failed for ' + task.key, lastErr);
+				return false;
+			}
+			try {
+				const raw = concatChunks(chunks, totalSize);
+				const out = await gunzipBytes(raw);
+				if (out.length !== task.expected) {
+					throw new Error('unexpected size ' + out.length + ' != ' + task.expected);
+				}
+				if (task.key === 'wasm' && !(out[0] === 0 && out[1] === 0x61 && out[2] === 0x73 && out[3] === 0x6d)) {
+					throw new Error('not a wasm file');
+				}
+				fastBuffers[task.key] = out.buffer;
+				loadedWeight[idx] = task.weight;
+				paint(true);
+				console.info('[dsh] loaded ' + task.key + ' via ranged mirrors');
+				return true;
+			} catch (err) {
+				console.warn('[dsh] range result rejected for ' + task.key, err);
+				return false;
+			}
 		}
 
 		const results = await Promise.all(tasks.map(function (t, i) { return runTask(t, i); }));
