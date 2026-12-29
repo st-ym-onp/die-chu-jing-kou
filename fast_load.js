@@ -123,10 +123,7 @@
 	const fastBuffers = { wasm: null, pck: null };
 
 	const CDN_BASES = [
-		'https://cdn.jsdelivr.net/gh/st-ym-onp/die-chu-jing-kou@main/',
-		'https://fastly.jsdelivr.net/gh/st-ym-onp/die-chu-jing-kou@main/',
-		'https://gcore.jsdelivr.net/gh/st-ym-onp/die-chu-jing-kou@main/',
-		'https://testingcf.jsdelivr.net/gh/st-ym-onp/die-chu-jing-kou@main/'
+		'https://gh-proxy.com/https://raw.githubusercontent.com/st-ym-onp/die-chu-jing-kou/main/'
 	];
 
 	function concatChunks(chunks, total) {
@@ -279,7 +276,9 @@
 	}
 
 	function makeTasks() {
-		const sizes = (window.GODOT_CONFIG && GODOT_CONFIG.fileSizes) || { 'index.wasm': 39514754, 'index.pck': 7058196 };
+		// GODOT_CONFIG 是 index.html 里的顶层 const，不会挂到 window 上，必须直接读这个标识符。
+		const gc = (typeof GODOT_CONFIG !== 'undefined') ? GODOT_CONFIG : window.GODOT_CONFIG;
+		const sizes = (gc && gc.fileSizes) || { 'index.wasm': 39514754, 'index.pck': 7063732 };
 		const here = new URL('./', location.href).href;
 		const wasmSources = CDN_BASES.map(function (b) { return { url: b + 'index.wasm.gz', gz: true }; });
 		wasmSources.push({ url: here + 'index.wasm.gz', gz: true });
@@ -497,7 +496,7 @@
 			navigator.serviceWorker.register('./sw.js', { scope: './', updateViaCache: 'none' }).then(function () {
 				return navigator.serviceWorker.ready;
 			}).then(function () {
-				return caches.open('dsh-shell-4');
+				return caches.open('dsh-shell-5');
 			}).then(function (c) {
 				return c.addAll(['./', './index.html', './index.js', './fast_load.js']).catch(function () {});
 			}).catch(function (err) {
