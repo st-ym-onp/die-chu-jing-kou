@@ -187,6 +187,43 @@
 	const RANGE_WORKERS = 10;
 	const RANGE_SIZES = { wasm: 10054758, pck: 6633781 };
 
+	/* 把下载到的 .gz 原样放进浏览器缓存（Cache Storage）：再打开时不必重新下载。
+	   __dsh_cache__ 只是缓存里的键名，不会真的向服务器请求这个路径。
+	   换资源版本时把 ASSET_CACHE 加个数字，旧缓存就不会再被读到。 */
+	const ASSET_CACHE = 'dsh-assets-1';
+
+	function assetCacheUrl(key) {
+		return new URL('./__dsh_cache__/index.' + key + '.gz?' + RANGE_SIZES[key], location.href).href;
+	}
+
+	async function cacheGetAsset(key) {
+		if (typeof caches === 'undefined') return null;
+		try {
+			const c = await caches.open(ASSET_CACHE);
+			const res = await c.match(assetCacheUrl(key));
+			if (!res) return null;
+			const u8 = new Uint8Array(await res.arrayBuffer());
+			if (u8.length !== RANGE_SIZES[key]) return null;
+			return u8;
+		} catch (err) {
+			console.warn('[dsh] cache read failed:', err);
+			return null;
+		}
+	}
+
+	async function cachePutAsset(key, u8) {
+		if (typeof caches === 'undefined') return;
+		try {
+			const c = await caches.open(ASSET_CACHE);
+			await c.put(assetCacheUrl(key), new Response(u8, {
+				headers: { 'Content-Type': 'application/octet-stream' }
+			}));
+			if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () {});
+		} catch (err) {
+			console.warn('[dsh] cache write failed:', err);
+		}
+	}
+
 	function rangeBases() {
 		const raw = 'https://raw.githubusercontent.com/st-ym-onp/die-chu-jing-kou/main/';
 		return CDN_BASES.concat([
@@ -293,6 +330,7 @@
 		const loadedWeight = tasks.map(function () { return 0; });
 		const totalStart = performance.now();
 		let lastPaint = 0;
+		let cacheHits = 0;
 
 		function paint(force) {
 			const now = performance.now();
@@ -308,12 +346,30 @@
 				const pct = Math.floor(sum / totalWeight * 100);
 				const sec = Math.max(0.2, (now - totalStart) / 1000);
 				const mbps = (sum / 1048576) / sec;
-				info.textContent = '加速加载中 ' + pct + '% · ' + fmtMB(sum) + ' / ' + fmtMB(totalWeight) + ' · ' + mbps.toFixed(1) + ' MB/s';
+				info.textContent = (cacheHits > 0 ? '本机缓存 · ' : '') + '加速加载中 ' + pct + '% · ' + fmtMB(sum) + ' / ' + fmtMB(totalWeight) + ' · ' + mbps.toFixed(1) + ' MB/s';
 			}
 		}
 		paint(true);
 
 		async function runTask(task, idx) {
+			const cached = await cacheGetAsset(task.key);
+			if (cached) {
+				try {
+					const out = await gunzipBytes(cached);
+					if (out.length !== task.expected) throw new Error('cached size ' + out.length);
+					if (task.key === 'wasm' && !(out[0] === 0 && out[1] === 0x61 && out[2] === 0x73 && out[3] === 0x6d)) {
+						throw new Error('cached wasm is bad');
+					}
+					fastBuffers[task.key] = out.buffer;
+					loadedWeight[idx] = task.weight;
+					cacheHits++;
+					paint(true);
+					console.info('[dsh] loaded ' + task.key + ' from local cache');
+					return true;
+				} catch (err) {
+					console.warn('[dsh] cached ' + task.key + ' is invalid:', err);
+				}
+			}
 			if (await tryRangeTask(task, idx)) return true;
 			let lastErr = null;
 			for (let si = 0; si < task.sources.length; si++) {
@@ -338,6 +394,7 @@
 					fastBuffers[task.key] = out.buffer;
 					loadedWeight[idx] = task.weight;
 					paint(true);
+					if (src.gz) await cachePutAsset(task.key, raw);
 					console.info('[dsh] loaded ' + task.key + ' via ' + src.url);
 					return true;
 				} catch (err) {
@@ -406,6 +463,7 @@
 				if (task.key === 'wasm' && !(out[0] === 0 && out[1] === 0x61 && out[2] === 0x73 && out[3] === 0x6d)) {
 					throw new Error('not a wasm file');
 				}
+				await cachePutAsset(task.key, raw);
 				fastBuffers[task.key] = out.buffer;
 				loadedWeight[idx] = task.weight;
 				paint(true);
@@ -419,7 +477,7 @@
 
 		const results = await Promise.all(tasks.map(function (t, i) { return runTask(t, i); }));
 		if (results.some(Boolean)) installFetchOverride();
-		if (info) info.textContent = '启动游戏…';
+		if (info) info.textContent = cacheHits > 0 ? '本机缓存命中，启动游戏…' : '启动游戏…';
 		const started = startNormal();
 		if (started && started.then) {
 			started.then(function () {
